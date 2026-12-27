@@ -1,10 +1,11 @@
 """Estimate token costs from public, live App Server observations."""
 
+import os
 from _thread import RLock
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, getcontext
 from typing import TYPE_CHECKING, Literal
 
 from .generated import v2_all as v2
@@ -48,6 +49,7 @@ class CostEstimate:
         return "observed"
 
 
+_ZERO = Decimal(0)
 _Counts = tuple[int, int, int]
 _Key = tuple[str, str]
 
@@ -99,6 +101,63 @@ class _Turn:
                 self.spawned[item.agent_thread_id] = item.model or self.spawned.get(
                     item.agent_thread_id
                 )
+
+
+def _batch_price(
+    rows: list[tuple[str, str | None, _Counts]], rates: Mapping[str, ModelRates]
+) -> tuple[str, Decimal] | None:
+    """Price a single-model snapshot when summing cannot round or change scale."""
+    if type(rates) is not dict or len(rates) != 1:
+        return None
+    model, rate = next(iter(rates.items()), (None, None))
+    if type(model) is not str or not model or type(rate) is not ModelRates:
+        return None
+    ctx = getcontext()
+    if ctx.prec < 23 or ctx.Emin > -6 or ctx.Emax < 17 or ctx.clamp:
+        return None
+    prices = (rate.input, rate.cached_input, rate.output)
+    for value in prices:
+        if (
+            type(value) is not Decimal
+            or value.is_signed()
+            or value.as_tuple().exponent != 0
+            or value > 1000
+        ):
+            return None
+    a, b, c = map(int, prices)
+    # The first exact quotient establishes exponent -6 for all subsequent additions.
+    x, y, z = rows[0][2]
+    if type(x) is not int or type(y) is not int or type(z) is not int:
+        return None
+    if not (0 <= x <= 10_000_000 and 0 <= y <= 10_000_000 and 0 <= z <= 10_000_000):
+        return None
+    if (x * a + y * b + z * c) % 10 == 0:
+        return None
+    if rows[0][1] != model or type(rows[0][1]) is not str:
+        return None
+    if os.environ.get("CODEX_NYTRO_PRICE") != "0":
+        from ._nytro_price import price_if_enabled
+
+        total = price_if_enabled(rows, (a, b, c))
+        if type(total) is int and 0 <= total <= len(rows) * 30_000_000_000:
+            if rates.get(model) is not rate:
+                return None
+            return model, Decimal(total).scaleb(-6)
+    sx = sy = sz = 0
+    for _, name, (x, y, z) in rows:
+        if type(name) is not str or name != model:
+            return None
+        if type(x) is not int or type(y) is not int or type(z) is not int:
+            return None
+        if not (0 <= x <= 10_000_000 and 0 <= y <= 10_000_000 and 0 <= z <= 10_000_000):
+            return None
+        sx += x
+        sy += y
+        sz += z
+    if rates.get(model) is not rate:
+        return None
+    total = sx * a + sy * b + sz * c
+    return model, Decimal(total).scaleb(-6)
 
 
 class CostTracker:
@@ -254,6 +313,13 @@ class CostTracker:
         with self._lock:
             rows = self._observations((thread_id, turn_id), result)
         # Keep caller-owned mappings and arithmetic off the transport's lock.
+        if 128 <= len(rows) <= 1_000_000:
+            batch = _batch_price(rows, rates)
+            if batch is not None:
+                model_name, amount = batch
+                result.by_model_usd[model_name] = amount
+                return result
+
         for thread, model, (uncached, cached, output) in rows:
             if not model:
                 result.missing_model_thread_ids.add(thread)
@@ -263,7 +329,7 @@ class CostTracker:
                 cost = (
                     uncached * rate.input + cached * rate.cached_input + output * rate.output
                 ) / 1_000_000
-                result.by_model_usd[model] = result.by_model_usd.get(model, Decimal(0)) + cost
+                result.by_model_usd[model] = result.by_model_usd.get(model, _ZERO) + cost
         return result
 
 
