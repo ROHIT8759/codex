@@ -44,7 +44,13 @@ def test_batch_exact(size):
 
 
 def test_unsupported_and_mixed():
-    for row in [(0, 0, 0), (1, 0, 2), (10_000_001, 1, 1), (-1, 1, 1), (10_000_000,) * 3]:
+    for row in [
+        (0, 0, 0),
+        (1, 0, 2),
+        (10_000_001, 1, 1),
+        (-1, 1, 1),
+        (10_000_000,) * 3,
+    ]:
         t = tracker([row] * 128)
         compare(t, rates())
         t._turns["t", "u"].usage[-1] = ("other", (1, 0, 2))
@@ -63,6 +69,10 @@ def test_optional_result_dispatch_and_fallback(monkeypatch, answer):
     monkeypatch.setattr(_nytro_price, "price_if_enabled", kernel)
     t = tracker([(1, 1, 1)] * 128)
     monkeypatch.delenv("CODEX_NYTRO_PRICE", raising=False)
+    compare(t, rates())
+    assert not calls
+    monkeypatch.setenv("CODEX_NYTRO_PRICE", "1")
+    calls.clear()
     compare(t, rates())
     assert calls == [(128, (2, 1, 4))]
     monkeypatch.setenv("CODEX_NYTRO_PRICE", "0")

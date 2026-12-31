@@ -135,7 +135,7 @@ def _batch_price(
         return None
     if rows[0][1] != model or type(rows[0][1]) is not str:
         return None
-    if os.environ.get("CODEX_NYTRO_PRICE") != "0":
+    if os.environ.get("CODEX_NYTRO_PRICE") == "1":
         from ._nytro_price import price_if_enabled
 
         total = price_if_enabled(rows, (a, b, c))
@@ -173,7 +173,12 @@ class CostTracker:
     def _response(self, response: object, params: JsonObject | None) -> None:
         with self._lock:
             if isinstance(
-                response, (v2.ThreadStartResponse, v2.ThreadResumeResponse, v2.ThreadForkResponse)
+                response,
+                (
+                    v2.ThreadStartResponse,
+                    v2.ThreadResumeResponse,
+                    v2.ThreadForkResponse,
+                ),
             ):
                 self._models[response.thread.id] = response.model
                 if isinstance(response, v2.ThreadStartResponse):

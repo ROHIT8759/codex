@@ -56,10 +56,11 @@ def _load_kernel() -> Callable[..., int] | None:
 
 
 def price_if_enabled(
-    rows: list[tuple[str, str | None, tuple[int, int, int]]], rates: tuple[int, int, int]
+    rows: list[tuple[str, str | None, tuple[int, int, int]]],
+    rates: tuple[int, int, int],
 ) -> int | None:
     """Return the verified integer total, or None when input/artifact is ineligible."""
-    if os.environ.get("CODEX_NYTRO_PRICE") == "0":
+    if os.environ.get("CODEX_NYTRO_PRICE") != "1":
         return None
     try:
         if type(rows) is not list or not 0 <= len(rows) <= 1_000_000:

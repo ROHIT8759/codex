@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -18,8 +19,8 @@ def main() -> None:
         "cpython",
     ):
         raise SystemExit("Use Linux x86-64 CPython")
-    if version("nytro") != "3.1.0":
-        raise SystemExit("Expected Nytro 3.1.0")
+    if version("nytro") != os.environ.get("CODEX_NYTRO_EXPECTED_VERSION", "4.5.0"):
+        raise SystemExit("Expected the configured Nytro version")
     source = Path(__file__).resolve().with_name("price.py")
     dest = source.parents[2] / "src/openai_codex/_nytro"
     build(source, dest, "c5b2d03f79be2d3a5d6796f673b8f3c0fd2238f8b91cdc59f99049c754be3065")
@@ -38,7 +39,8 @@ def build(source: Path, dest: Path, expected: str) -> None:
         out = Path(tmp)
         for command in (["verify"], ["build", "--backend", "c"]):
             subprocess.run(
-                ["nytro", command[0], str(source), *command[1:], "--out-dir", tmp], check=True
+                ["nytro", command[0], str(source), *command[1:], "--out-dir", tmp],
+                check=True,
             )
         subprocess.run(
             [

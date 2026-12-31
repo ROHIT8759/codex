@@ -25,7 +25,9 @@ from typing import Tuple
 Color = Tuple[int, int, int]
 KEY_DOMINANCE_THRESHOLD = 16.0
 ALPHA_NOISE_FLOOR = 8
-_NYTRO_FUSED_IR_SHA256 = "090ea441f001b87ed0d1a724bac48fb3672273cbaed80c920955d082c9db21b3"
+_NYTRO_FUSED_IR_SHA256 = (
+    "090ea441f001b87ed0d1a724bac48fb3672273cbaed80c920955d082c9db21b3"
+)
 
 
 @lru_cache(maxsize=1)
@@ -49,11 +51,11 @@ def _load_fused_kernel():
             return None
         for name in ("fused.abi3.so", "fused.pyvir", "fused.smt2", "fused.pyrcert"):
             path = folder / name
-            if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != manifest.get(name):
+            if path.is_symlink() or hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest() != manifest.get(name):
                 return None
-        spec = importlib.util.spec_from_file_location(
-            "fused", folder / "fused.abi3.so"
-        )
+        spec = importlib.util.spec_from_file_location("fused", folder / "fused.abi3.so")
         if spec is None or spec.loader is None:
             return None
         module = importlib.util.module_from_spec(spec)
@@ -248,7 +250,7 @@ def _apply_alpha_to_image(
     # below remains the reference for every other configuration.
     if key == (0, 255, 0) and not soft_matte and not spill_cleanup:
         n = image.width * image.height
-        if 0 < n <= 100_000_000 and os.environ.get("CODEX_NYTRO_IMAGE") != "0":
+        if 0 < n <= 100_000_000 and os.environ.get("CODEX_NYTRO_IMAGE") == "1":
             kernel = _load_fused_kernel()
             if kernel is not None:
                 packed = bytearray(image.tobytes())
@@ -267,7 +269,9 @@ def _apply_alpha_to_image(
             ImageChops.lighter(red, blue), ImageChops.invert(green)
         )
         near_key = distance.point([255] * (tolerance + 1) + [0] * (255 - tolerance))
-        noise = alpha.point([255] * (ALPHA_NOISE_FLOOR + 1) + [0] * (255 - ALPHA_NOISE_FLOOR))
+        noise = alpha.point(
+            [255] * (ALPHA_NOISE_FLOOR + 1) + [0] * (255 - ALPHA_NOISE_FLOOR)
+        )
         clear = ImageChops.lighter(near_key, noise)
         image.paste((0, 0, 0, 0), mask=clear)
         return clear.histogram()[255]
