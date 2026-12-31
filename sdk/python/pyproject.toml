@@ -79,6 +79,10 @@ exclude-newer = "7 days"
 exclude-newer-package = { openai-codex-cli-bin = "2026-09-09T06:06:45Z" }
 index-strategy = "first-index"
 
+[tool.uv.build-backend]
+source-exclude = ["/src/openai_codex/_nytro/**"]
+wheel-exclude = ["/src/openai_codex/_nytro/**"]
+
 [tool.uv.pip]
 exclude-newer = "7 days"
 exclude-newer-package = { openai-codex-cli-bin = "2026-09-09T06:06:45Z" }

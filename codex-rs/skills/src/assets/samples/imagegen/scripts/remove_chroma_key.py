@@ -8,17 +8,62 @@ generate an image on a flat key color, then convert that key color to alpha.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.util
 from io import BytesIO
+import json
+import os
+import platform
 from pathlib import Path
 import re
 from statistics import median
 import sys
+from functools import lru_cache
 from typing import Tuple
 
 
 Color = Tuple[int, int, int]
 KEY_DOMINANCE_THRESHOLD = 16.0
 ALPHA_NOISE_FLOOR = 8
+_NYTRO_FUSED_IR_SHA256 = (
+    "090ea441f001b87ed0d1a724bac48fb3672273cbaed80c920955d082c9db21b3"
+)
+
+
+@lru_cache(maxsize=1)
+def _load_fused_kernel():
+    """Load the optional pinned Linux x86_64 fused kernel, failing closed."""
+    if (sys.platform, platform.machine(), sys.implementation.name) != (
+        "linux",
+        "x86_64",
+        "cpython",
+    ):
+        return None
+    try:
+        folder = Path(__file__).resolve().parent / "_nytro"
+        if folder.is_symlink():
+            return None
+        manifest_path = folder / "manifest.json"
+        if manifest_path.is_symlink():
+            return None
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("fused.pyvir") != _NYTRO_FUSED_IR_SHA256:
+            return None
+        for name in ("fused.abi3.so", "fused.pyvir", "fused.smt2", "fused.pyrcert"):
+            path = folder / name
+            if path.is_symlink() or hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest() != manifest.get(name):
+                return None
+        spec = importlib.util.spec_from_file_location("fused", folder / "fused.abi3.so")
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        kernel = getattr(module, "clear", None)
+        return kernel if callable(kernel) else None
+    except Exception:
+        return None
 
 
 def _die(message: str, code: int = 1) -> None:
@@ -200,6 +245,37 @@ def _apply_alpha_to_image(
     transparent_threshold: float,
     opaque_threshold: float,
 ) -> int:
+    # Pillow performs these per-pixel operations in native code. Keep the
+    # optimized path narrow so the general soft-matte and despill behavior
+    # below remains the reference for every other configuration.
+    if key == (0, 255, 0) and not soft_matte and not spill_cleanup:
+        n = image.width * image.height
+        if 0 < n <= 100_000_000 and os.environ.get("CODEX_NYTRO_IMAGE") == "1":
+            kernel = _load_fused_kernel()
+            if kernel is not None:
+                packed = bytearray(image.tobytes())
+                try:
+                    transparent = kernel(packed, n, tolerance, 255 - tolerance)
+                except (ValueError, TypeError, RuntimeError, OverflowError):
+                    transparent = None
+                if type(transparent) is int and 0 <= transparent <= n:
+                    image.frombytes(bytes(packed))
+                    return transparent
+
+        from PIL import ImageChops
+
+        red, green, blue, alpha = image.split()
+        distance = ImageChops.lighter(
+            ImageChops.lighter(red, blue), ImageChops.invert(green)
+        )
+        near_key = distance.point([255] * (tolerance + 1) + [0] * (255 - tolerance))
+        noise = alpha.point(
+            [255] * (ALPHA_NOISE_FLOOR + 1) + [0] * (255 - ALPHA_NOISE_FLOOR)
+        )
+        clear = ImageChops.lighter(near_key, noise)
+        image.paste((0, 0, 0, 0), mask=clear)
+        return clear.histogram()[255]
+
     pixels = image.load()
     width, height = image.size
     transparent = 0
@@ -264,22 +340,8 @@ def _encode_image(image, output_format: str) -> bytes:
 
 
 def _alpha_counts(image) -> tuple[int, int, int]:
-    pixels = image.load()
-    width, height = image.size
-    total = 0
-    transparent = 0
-    partial = 0
-
-    for y in range(height):
-        for x in range(width):
-            alpha = pixels[x, y][3]
-            total += 1
-            if alpha == 0:
-                transparent += 1
-            elif alpha < 255:
-                partial += 1
-
-    return total, transparent, partial
+    histogram = image.getchannel("A").histogram()
+    return sum(histogram), histogram[0], sum(histogram[1:255])
 
 
 def _sample_border_key(image, mode: str) -> Color:

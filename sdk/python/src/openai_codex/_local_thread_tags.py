@@ -2,6 +2,8 @@
 
 from .generated.v2_all import Thread as ListedThread, ThreadListResponse
 
+_EMPTY_TAGS: frozenset[str] = frozenset()
+
 
 class ThreadTags:
     """In-memory tags owned by one client. No operation contacts the server."""
@@ -22,7 +24,7 @@ class ThreadTags:
 
     def get(self, thread_id: str) -> frozenset[str]:
         """Return local tags without checking whether the thread still exists."""
-        return self._tags.get(thread_id, frozenset())
+        return self._tags.get(thread_id, _EMPTY_TAGS)
 
     def find(self, tag: str, page: ThreadListResponse) -> list[ListedThread]:
         """Return exact, case-sensitive matches from one thread_list page, in order."""
